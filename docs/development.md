@@ -30,7 +30,10 @@ cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake -
 cmake --build build
 python3 tests/package.py build
 xvfb-run -a python3 tests/integration.py build --keys
+python3 tests/playtest.py
 ```
+
+For repeated AMD/Intel runs, see the [paired playtest guide](playtest.md). The controller can drive the PE32 fixtures or separate game installs over SSH and stream the logs to one machine.
 
 Optional local Noray / nohub integration tests:
 

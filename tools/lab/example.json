@@ -1,0 +1,15 @@
+{
+  "local": {
+    "root": "~/playtest",
+    "ip": "192.0.2.10"
+  },
+  "remote": {
+    "root": "~/playtest",
+    "ip": "192.0.2.11",
+    "ssh": "playtest.example",
+    "displays": [
+      ":90",
+      ":91"
+    ]
+  }
+}

@@ -21,6 +21,7 @@ struct Config {
     bool config_server = true;
     bool multiple_instances = false;
     bool enable_logging = true;
+    bool diagnostics = false;
 
     // [Direct]
     uint16_t direct_port = 49103;

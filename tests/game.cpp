@@ -258,6 +258,9 @@ void exchange(bool host, SOCKET prebound_sync = INVALID_SOCKET, uint16_t sync_po
         CHECK(recvfrom(game, bytes, sizeof(bytes), 0, raw(sender), &size) == 5);
         CHECK(same(sender, target) && std::string_view(bytes, 5) == "world");
     }
+    if (GetPrivateProfileIntA("Online", "Diagnostics", 0, ".\\SCCOnline.ini")) {
+        wait_for("Tunnel totals tx/rx D=1/1 G=1/1 S=1/1 failed=0");
+    }
 }
 
 void test_instances(bool child) {

@@ -383,7 +383,8 @@ void install_network(const Config& cfg) {
         SCC_INFO("ConvictionLAN detected; coexisting via ws2_32 transport hooks");
     }
     if (GetModuleHandleA("Conviction.Sync.asi") != nullptr) {
-        SCC_INFO("Conviction.Sync detected; tunneling UDP %u over Sync channel", bridge.sync.port);
+        SCC_INFO("Conviction.Sync module present (UDP %u configured). Check Conviction.Sync.log for initialization.",
+                 bridge.sync.port);
     }
 
     for (auto c : bridge.channels) {

@@ -205,7 +205,7 @@ def run():
     print("PASS native Multiplayer menu, compact/local/disabled modes and Split Screen coexistence")
 
     # 6. Two-process Direct IP with pre-bound Conviction.Sync sockets (9113 & 9114)
-    with game("sync-prebound-host", "[Online]\nSyncPort=9113\n[Direct]\nHost=1\nPort=29301\n") as host:
+    with game("sync-prebound-host", "[Online]\nDiagnostics=1\nSyncPort=9113\n[Direct]\nHost=1\nPort=29301\n") as host:
         wait_log(host, "Direct IP host waiting on UDP 29301")
         with game("sync-prebound-client", "[Online]\nSyncPort=9114\n[Direct]\nAddress=127.0.0.1:29301\n") as client:
             wait_log(client, "Peer connected via Direct IP")

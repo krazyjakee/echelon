@@ -86,6 +86,7 @@ Config load_config(const ModulePaths& paths, GameBuild build) {
     cfg.config_server      = read_bool("Online", "ConfigServer", cfg.config_server, ini);
     cfg.multiple_instances = read_bool("Online", "MultipleInstances", cfg.multiple_instances, ini);
     cfg.enable_logging     = read_bool("Online", "Log", cfg.enable_logging, ini);
+    cfg.diagnostics        = read_bool("Online", "Diagnostics", false, ini);
 
     cfg.direct_port        = read_u16("Direct", "Port", cfg.direct_port, ini);
     cfg.direct_host        = read_bool("Direct", "Host", false, ini);
