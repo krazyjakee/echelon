@@ -54,23 +54,27 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
       - name: Install x86 MinGW toolchain, Python blake3 and Wine
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build g++-mingw-w64-i686 wine wine32:i386 wine64 \
-            xvfb xauth python3-pip
-          python3 -m pip install --break-system-packages --disable-pip-version-check blake3
+            xvfb xauth
+          python -m pip install --disable-pip-version-check blake3
 
       - name: Cross-build and validate package
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake -DSCCONLINE_TESTS=ON
           cmake --build build
-          python3 tests/package.py build --repo "${{ github.repository }}"
+          python tests/package.py build --repo "${{ github.repository }}"
 
       - name: Run Wine integration suite
         env:
           WINEDEBUG: -all
-        run: xvfb-run -a python3 -u tests/integration.py build --keys
+        run: xvfb-run -a python -u tests/integration.py build --keys

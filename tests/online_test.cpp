@@ -202,7 +202,7 @@ int main(int argc, char** argv) {
         std::string cmd = "\"" + self_path + "\" " + role + " \"" + dir + "\"";
         STARTUPINFOA si{sizeof(si)};
         PROCESS_INFORMATION pi{};
-        CHECK(CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi));
+        CHECK(CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, TRUE, 0, nullptr, dir.c_str(), &si, &pi));
         CloseHandle(pi.hThread);
         return pi.hProcess;
     };
@@ -210,13 +210,26 @@ int main(int argc, char** argv) {
     HANDLE h_host = spawn("host", host_dir);
     HANDLE h_guest = spawn("guest", guest_dir);
     HANDLE procs[2] = {h_host, h_guest};
-    CHECK(WaitForMultipleObjects(2, procs, TRUE, 30000) == WAIT_OBJECT_0);
+    DWORD wait_rc = WaitForMultipleObjects(2, procs, TRUE, 30000);
 
     DWORD host_code = 1, guest_code = 1;
-    CHECK(GetExitCodeProcess(h_host, &host_code) && host_code == 0);
-    CHECK(GetExitCodeProcess(h_guest, &guest_code) && guest_code == 0);
+    GetExitCodeProcess(h_host, &host_code);
+    GetExitCodeProcess(h_guest, &guest_code);
     CloseHandle(h_host);
     CloseHandle(h_guest);
+
+    auto dump_log = [](const char* label, const std::string& path) {
+        std::ifstream f(path);
+        std::string text((std::istreambuf_iterator<char>(f)), {});
+        std::fprintf(stderr, "=== %s log (%s) ===\n%s\n", label, path.c_str(), text.c_str());
+    };
+    if (wait_rc != WAIT_OBJECT_0 || host_code != 0 || guest_code != 0) {
+        dump_log("host", host_dir + "\\.log\\SCCOnline.log");
+        dump_log("guest", guest_dir + "\\.log\\SCCOnline.log");
+    }
+    CHECK(wait_rc == WAIT_OBJECT_0);
+    CHECK(host_code == 0);
+    CHECK(guest_code == 0);
 
     std::printf("PASS SCCOnline exports, live reload, config server, and 3-channel (LAN + Game + Sync) Direct IP\n");
     return 0;

@@ -21,7 +21,7 @@ if exist "%TOBJ%" rd /s /q "%TOBJ%"
 mkdir "%TOBJ%" || goto :fail
 
 cl /nologo /std:c++20 /utf-8 /permissive- /W4 /wd4100 /EHsc /MT ^
-   /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_WIN32_WINNT=0x0601 ^
+   /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_WIN32_WINNT=0x0601 /D_WINSOCK_DEPRECATED_NO_WARNINGS ^
    /I"src" tests\online_test.cpp ^
    /Fo"%TOBJ%\\" /Fe"%TOBJ%\online_test.exe" ^
    /link /MACHINE:X86 ws2_32.lib user32.lib
