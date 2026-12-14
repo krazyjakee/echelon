@@ -77,12 +77,14 @@ def report(folder, jobs, play, statuses, match=False, interrupted=False):
         samples = re.findall(r"Tunnel totals (.*)", online)
         runtime = read(path, "runtime.log")
         states = [json.loads(line) for line in read(path, "sync.jsonl").splitlines()]
-        compatible = in_match = lost_sync = False
+        compatible = match_confirmed = match_ended = lost_sync = False
         for state in states:
+            if match_confirmed and state.get("Match") == "0":
+                match_ended = True
             if state.get("CompatReady") == "1":
                 compatible = True
                 if state.get("Match") == "1" and state.get("Locked") == "1":
-                    in_match = True
+                    match_confirmed = True
             elif compatible and state.get("Role") in ("guest", "host"):
                 lost_sync = True
         if "Presenter: Failed" in runtime:
@@ -99,8 +101,10 @@ def report(folder, jobs, play, statuses, match=False, interrupted=False):
         if match:
             if not compatible:
                 issues.append(f"{label} settings compatibility unconfirmed")
-            elif not in_match:
+            elif not match_confirmed:
                 issues.append(f"{label} Sync never confirmed a locked match")
+            if match_ended:
+                issues.append(f"{label} left a confirmed match during the run")
             if lost_sync:
                 issues.append(f"{label} settings compatibility lost during play")
             if not (path / "ready").exists():
@@ -110,7 +114,8 @@ def report(folder, jobs, play, statuses, match=False, interrupted=False):
         results[label] = dict(connected="Peer connected via Direct IP" in online,
                               lobby="Online lobby opened" in online,
                               sustained_traffic=traffic,
-                              compatible=compatible, match_confirmed=in_match,
+                              compatible=compatible, match_confirmed=match_confirmed,
+                              match_ended=match_ended,
                               port=job["port"], sync_port=job["sync"],
                               math=hashes[-1] if hashes else None,
                               sync_failed=bool(re.search("no settings sync|Unsupported setup", sync, re.I)),

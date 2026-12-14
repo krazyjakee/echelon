@@ -106,6 +106,15 @@ class Playtest(unittest.TestCase):
                 with (folder / label / "sync.jsonl").open("a") as log:
                     print(json.dumps(dict(Match="1", CompatReady="1", Locked="1")), file=log)
             self.assertTrue(report(folder, jobs, True, exits, match=True))
+            # A dropped match can leave the settings handshake and traffic intact.
+            with (folder / "1-remote-host/sync.jsonl").open("a") as log:
+                for active in ("0", "1"):
+                    print(json.dumps(dict(Role="host", Match=active, CompatReady="1", Locked="1")), file=log)
+            self.assertFalse(report(folder, jobs, True, exits, match=True))
+            summary = json.loads((folder / "summary.json").read_text())
+            self.assertEqual(summary["issues"], ["1-remote-host left a confirmed match during the run"])
+            self.assertTrue(summary["peers"]["1-remote-host"]["match_ended"])
+            self.assertFalse(summary["peers"]["1-local-guest"]["match_ended"])
             with (folder / "1-local-guest/sync.jsonl").open("a") as log:
                 print(json.dumps(dict(Role="guest", Match="0", CompatReady="0")), file=log)
             self.assertFalse(report(folder, jobs, True, exits, match=True))
