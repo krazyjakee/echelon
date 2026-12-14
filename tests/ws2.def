@@ -1,0 +1,11 @@
+LIBRARY WS2_32.dll
+EXPORTS
+    bind@12 @2 NONAME
+    closesocket@4 @3 NONAME
+    connect@12 @4 NONAME
+    getpeername@12 @5 NONAME
+    getsockname@12 @6 NONAME
+    recvfrom@24 @17 NONAME
+    sendto@24 @20 NONAME
+    setsockopt@20 @21 NONAME
+    gethostbyname@4 @52 NONAME

@@ -1,0 +1,34 @@
+name: Bug report
+description: Report a crash, connection problem or unexpected behavior.
+body:
+  - type: markdown
+    attributes:
+      value: Keep codes, addresses, account names, full logs and saves private. For vulnerabilities, follow SECURITY.md.
+  - type: input
+    id: versions
+    attributes:
+      label: Echelon version and game build
+      placeholder: 0.1.0 on Steam C-455_L-340_S-76
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: System and setup
+      description: Include Windows or Proton version, other mods, connection method and changed settings. Describe both PCs for co-op.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include the last menu or mission step each player reached.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual results
+      description: Include a short redacted error excerpt if relevant.
+    validations:
+      required: true

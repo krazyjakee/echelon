@@ -1,0 +1,29 @@
+# Out-of-tree builds and local CMake settings
+/build*/
+/cmake-build-*/
+/out/
+/CMakeUserPresets.json
+/compile_commands.json
+/.cache/
+*.o
+*.obj
+*.dll
+*.exe
+*.a
+*.lib
+*.exp
+*.pdb
+*.zip
+*.zip.sha256
+
+# Runtime state and local tools
+*.log
+*.save
+/echelon.ini
+/dxvk.conf
+__pycache__/
+*.py[cod]
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

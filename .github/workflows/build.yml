@@ -1,0 +1,50 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  win32:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install the x86 toolchain and Wine
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build g++-mingw-w64-i686 wine wine32:i386 wine64 \
+            xvfb xauth libgl1-mesa-dri:i386 libgl1:i386
+
+      - name: Build the release and integration driver
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake -DECHELON_TESTS=ON
+          cmake --build build --target package
+          python3 tests/package.py build
+
+      - name: Exercise the DLL on Wine
+        env:
+          WINEDEBUG: -all
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: xvfb-run -a python3 -u tests/integration.py build --keys --video
+
+      - name: Save the verified ZIP and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Echelon-win32
+          if-no-files-found: error
+          path: |
+            build/Echelon-win32.zip
+            build/Echelon-win32.zip.sha256
