@@ -43,9 +43,6 @@ void init(const std::string& folder, const std::string& stem, bool enabled) {
         g_file = _fdopen(fd, "w");
         if (!g_file) _close(fd);
     }
-    if (g_file) {
-        std::setvbuf(g_file, nullptr, _IOLBF, 0);
-    }
 }
 
 void shutdown() {
