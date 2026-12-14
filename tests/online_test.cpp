@@ -18,6 +18,7 @@
     if (!(x)) { \
         std::fprintf(stderr, "online_test line %d failed: %s (err=%lu, wsa=%d)\n", \
                      __LINE__, #x, GetLastError(), WSAGetLastError()); \
+        std::fflush(stderr); \
         ExitProcess(1); \
     } \
 } while (false)
@@ -224,8 +225,11 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "=== %s log (%s) ===\n%s\n", label, path.c_str(), text.c_str());
     };
     if (wait_rc != WAIT_OBJECT_0 || host_code != 0 || guest_code != 0) {
+        std::fprintf(stderr, "wait_rc=0x%08lX host_code=0x%08lX guest_code=0x%08lX\n",
+                     wait_rc, host_code, guest_code);
         dump_log("host", host_dir + "\\.log\\SCCOnline.log");
         dump_log("guest", guest_dir + "\\.log\\SCCOnline.log");
+        std::fflush(stderr);
     }
     CHECK(wait_rc == WAIT_OBJECT_0);
     CHECK(host_code == 0);
