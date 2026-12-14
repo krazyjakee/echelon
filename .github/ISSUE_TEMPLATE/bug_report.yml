@@ -1,0 +1,36 @@
+name: Bug report
+description: Report a problem with SCCOnline
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened
+      description: Describe what you did (Invite Friend, Find Game, Direct IP, etc.) and what went wrong.
+    validations:
+      required: true
+  - type: dropdown
+    id: build
+    attributes:
+      label: Game build
+      options:
+        - Steam
+        - Ubisoft Connect 2015
+        - Retail 1.04
+        - Unknown
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows
+        - Linux / SteamOS (Proton)
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Paste scripts/.log/SCCOnline.log (or use COPY LOGS in SCC Mod Manager). Remove any private invite codes or IPs first.
+      render: text

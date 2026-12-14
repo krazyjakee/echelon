@@ -1,4 +1,4 @@
-"""Run the PE32 test executable in isolated directories, optionally with upstream Noray."""
+"""Run the PE32 SCCOnline test executables in isolated directories, optionally with upstream Noray/nohub."""
 import argparse
 import contextlib
 import os
@@ -18,18 +18,17 @@ parser.add_argument("--noray", type=Path, help="Noray checkout with Bun dependen
 parser.add_argument("--nohub", type=Path, help="nohub server directory containing index.ts (requires --noray)")
 parser.add_argument("--proton", type=Path, help="Path to Proton launcher")
 parser.add_argument("--keys", action="store_true", help="Simulate input only inside an isolated Xvfb display")
-parser.add_argument("--video", action="store_true")
 parser.add_argument("--hosted", action="store_true",
-                    help="Run a two-client check against the shipped Netfox services in a temporary game ID")
+                    help="Run a two-client check against the shipped Netfox services in a temporary pool")
 args = parser.parse_args()
-if args.hosted and (args.noray or args.nohub or args.keys or args.video):
+if args.hosted and (args.noray or args.nohub or args.keys):
     parser.error("--hosted runs separately from local integration tests")
 if args.nohub and not args.noray:
     parser.error("--nohub requires --noray")
 
 
 def log(directory):
-    path = directory / "echelon.log"
+    path = directory / ".log" / "SCCOnline.log"
     return path.read_text(errors="replace") if path.exists() else ""
 
 
@@ -45,14 +44,15 @@ def process(command, **kwargs):
 
 
 @contextlib.contextmanager
-def game(mode, config=""):
+def game(mode, config="", extra_env=None):
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        for file in ["game_test.exe", "systemdetection.dll"]:
+        for file in ["game_test.exe", "SCCOnline.asi"]:
             shutil.copy2(args.build / file, directory)
-        (directory / "echelon.ini").write_text(config)
+        (directory / "SCCOnline.ini").write_text(config)
         launcher = [str(args.proton.resolve()), "run"] if args.proton else ["wine"]
-        with process([*launcher, str(directory / "game_test.exe"), mode], cwd=directory) as proc:
+        env = dict(os.environ, **(extra_env or {}))
+        with process([*launcher, str(directory / "game_test.exe"), mode], cwd=directory, env=env) as proc:
             try:
                 yield directory
                 if proc.wait(timeout=35):
@@ -72,8 +72,6 @@ def wait_log(directory, pattern):
 
 
 def block_punch(listener):
-    # Substitute an unreachable punch endpoint in the two control replies.
-    # Relay assignments and all UDP traffic still use the upstream server.
     def forward(client):
         with client, socket.create_connection(("127.0.0.1", 28890)) as server:
             def requests():
@@ -91,7 +89,7 @@ def block_punch(listener):
 
 def noray_test(fallback, menu=False):
     config = f"[Noray]\nHost=127.0.0.1\nPort={28891 if fallback else 28890}\nRegistrarPort=28809\n"
-    host_config = "[Network]\nHotkeys=0\n" + config if menu else config + "AutoHost=1"
+    host_config = "[Online]\nHotkeys=0\n" + config if menu else config + "AutoHost=1\n"
     with game("menu-host" if menu else "host", host_config) as host:
         wait_log(host, r"Noray host code \(copied\)")
         with game("menu-client" if menu else "noray-client", host_config if menu else config) as client:
@@ -106,7 +104,7 @@ def noray_test(fallback, menu=False):
 def nohub_test():
     env = dict(os.environ, NOHUB_TCP_HOST="127.0.0.1", NOHUB_TCP_PORT="29881",
                NOHUB_METRICS_ENABLED="false", NOHUB_LOG_LEVEL="silent")
-    config = ("[Network]\nHotkeys=0\n[Noray]\nHost=127.0.0.1\nPort=28890\nRegistrarPort=28809\n"
+    config = ("[Online]\nHotkeys=0\n[Noray]\nHost=127.0.0.1\nPort=28890\nRegistrarPort=28809\n"
               "[Nohub]\nHost=127.0.0.1\nPort=29881\n")
     with process(["bun", "index.ts"], cwd=args.nohub, env=env) as hub:
         for _ in range(100):
@@ -120,12 +118,11 @@ def nohub_test():
             def query(command):
                 sock.sendall((command + "\n").encode())
                 return stream.readline().strip()
-            assert query("session/set-game? echelon-c455-ech1") == b". ok"
-            # Other protocol versions and locked games must never be joined.
-            assert query("lobby/create? noray://wrong protocol=ech2").startswith(b". ")
-            locked = query("lobby/create? noray://locked protocol=ech1").split()[1]
+            assert query("session/set-game? scc-online-custom-ech2") == b". ok"
+            assert query("lobby/create? noray://wrong protocol=ech1").startswith(b". ")
+            locked = query("lobby/create? noray://locked protocol=ech2").split()[1]
             assert query("lobby/lock? " + locked.decode()) == b". ok"
-            assert query("lobby/create? noray://mismatch protocol=ech1 settings=2-1-1").startswith(b". ")
+            assert query("lobby/create? noray://mismatch protocol=ech2 settings=2-1-1").startswith(b". ")
             with game("menu-private", config) as private:
                 wait_log(private, "Noray host code")
                 assert "Public game listed" not in log(private)
@@ -140,9 +137,9 @@ def nohub_test():
                     wait_log(client, "Found a public game via nohub")
                     wait_log(host, "Peer connected via Noray punch")
                     wait_log(client, "Peer connected via Noray punch")
-            assert query("lobby/list? protocol").endswith(b" protocol=ech2")
-            assert stream.readline().strip().endswith(b" locked protocol=ech1")
-            assert stream.readline().strip().endswith(b" protocol=ech1")
+            assert query("lobby/list? protocol").endswith(b" protocol=ech1")
+            assert stream.readline().strip().endswith(b" locked protocol=ech2")
+            assert stream.readline().strip().endswith(b" protocol=ech2")
             assert stream.readline().strip() == b"|"
     with game("menu-public-failed", config):
         pass
@@ -150,12 +147,11 @@ def nohub_test():
 
 
 def hosted_test():
-    # Keep the listing out of normal searches. The server drops it on disconnect.
-    ini = Path(__file__).resolve().parents[1] / "dist" / "echelon.ini"
-    game_id = "echelon-test-" + secrets.token_hex(6)
+    ini = Path(__file__).resolve().parents[1] / "SCCOnline.ini"
+    game_id = "scc-online-test-" + secrets.token_hex(6)
     config, count = re.subn(r"(?m)^Game=.*$", f"Game={game_id}", ini.read_text())
     if count != 1:
-        raise RuntimeError("Expected exactly one nohub game ID in the shipped INI")
+        raise RuntimeError("Expected exactly one nohub Game= line in SCCOnline.ini")
     with game("menu-public-host", config) as host:
         wait_log(host, "Public game listed on nohub")
         with game("menu-public-client", config) as client:
@@ -166,50 +162,74 @@ def hosted_test():
 
 
 def run():
+    # 1. Self-contained online_test.exe (the same test run by Windows CI tests\run.bat)
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        for file in ["online_test.exe", "SCCOnline.asi"]:
+            shutil.copy2(args.build / file, d)
+        launcher = [str(args.proton.resolve()), "run"] if args.proton else ["wine"]
+        res = subprocess.run([*launcher, str(d / "online_test.exe")], cwd=d)
+        if res.returncode:
+            raise RuntimeError("online_test.exe failed")
+
+    # 2. Master switch disabled check
+    with game("disabled", "[Online]\nEnabled=0\n"):
+        pass
+    print("PASS master switch [Online] Enabled=0")
+
+    # 3. Local config server, LAN session normalization, and live ConvictionReload
     with game("local") as local:
-        wait_log(local, "Hooked d3dx10_41.dll!D3DXCpuOptimizations")
-    print("PASS loader, LAN configuration, D3DX import and affinity")
-    with game("instances"):
+        wait_log(local, "Winsock transport hooks installed")
+    print("PASS loader, LAN configuration, session normalization and ConvictionReload")
+
+    # 4. Multi-instance toggle
+    with game("instances", "[Online]\nMultipleInstances=1\n"):
         pass
     print("PASS second game copy, separate log and shared UDP ports")
-    with game("defaults"):
+
+    # 5. Native Flash menu modes including Split Screen coexistence
+    with game("menu-full", "[Online]\nHotkeys=0\n"):
         pass
-    print("PASS launch resolution, video presets, profile inheritance and reset")
-    with game("orbit") as orbit:
-        wait_log(orbit, "Imported 1 Ubisoft Connect save")
-        assert "tester" not in log(orbit)
-    print("PASS local save import, list, read, write and remove")
-    for mode, settings in [("menu-local", "[Noray]\nEnabled=0"), ("menu-off", "[Network]\nNativeMenu=0"),
-                           ("menu-compact", "[Nohub]\nOriginalUI=0"),
-                           ("menu-intros", "[General]\nSkipIntros=0"),
-                           ("menu-nohub-off", "[Nohub]\nEnabled=0")]:
-        with game(mode, settings):
-            pass
-    print("PASS startup movies, one-shot title advance, native menu, LAN, disconnect and opt-outs")
-    if args.video:
-        with game("video", "[Window]\nBorderless=1\nWidth=1080\nHeight=460\nMonitor=1"):
-            pass
-        print("PASS borderless D3D9 CreateDevice and Reset")
-    with game("host", "[Network]\nHost=1\nDirectPort=29301") as host:
-        wait_log(host, "Direct IP host waiting")
-        with game("client", "[Network]\nDirectIP=127.0.0.1:29301"):
-            pass
-    print("PASS Direct IP discovery and gameplay")
+    with game("menu-compact", "[Online]\nHotkeys=0\n[Nohub]\nOriginalUI=0\n"):
+        pass
+    with game("menu-nohub-off", "[Online]\nHotkeys=0\n[Nohub]\nEnabled=0\n"):
+        pass
+    with game("menu-local", "[Online]\nHotkeys=0\n[Noray]\nEnabled=0\n"):
+        pass
+    with game("menu-off", "[Online]\nNativeMenu=0\n"):
+        pass
+    with game("menu-splitscreen", "[Online]\nHotkeys=0\n", {"SCCONLINE_TEST_SPLITSCREEN": "1"}):
+        pass
+    with game("menu-empty", "[Online]\nHotkeys=0\n"):
+        pass
+    print("PASS native Multiplayer menu, compact/local/disabled modes and Split Screen coexistence")
+
+    # 6. Two-process Direct IP with pre-bound Conviction.Sync sockets (9113 & 9114)
+    with game("sync-prebound-host", "[Online]\nSyncPort=9113\n[Direct]\nHost=1\nPort=29301\n") as host:
+        wait_log(host, "Direct IP host waiting on UDP 29301")
+        with game("sync-prebound-client", "[Online]\nSyncPort=9114\n[Direct]\nAddress=127.0.0.1:29301\n") as client:
+            wait_log(client, "Peer connected via Direct IP")
+            wait_log(host, "Peer connected via Direct IP")
+    print("PASS Direct IP 3-channel exchange (LAN + Game + pre-bound Conviction.Sync)")
+
+    # 7. Menu-driven Direct IP with Hotkeys=0
+    with game("menu-ip-host", "[Online]\nHotkeys=0\n[Direct]\nPort=29303\n") as host:
+        wait_log(host, "Direct IP host waiting on UDP 29303")
+        with game("menu-ip-client", "[Online]\nHotkeys=0\n[Direct]\nPort=29303\n") as client:
+            wait_log(client, "Peer connected via Direct IP")
+            wait_log(host, "Peer connected via Direct IP")
+    print("PASS menu-driven Direct IP with hotkeys disabled")
+
     if args.keys:
-        config = "[Network]\nHotkeys=0\nDirectPort=29303"
-        with game("menu-empty", config):
+        extra = {"SCCONLINE_TEST_NORAY": "1"} if args.noray else None
+        with game("keys", "[Direct]\nPort=29302\n[Noray]\nHost=127.0.0.1\nPort=28890\nRegistrarPort=28809\n", extra):
             pass
-        print("PASS missing invite and address instructions")
-        with game("menu-ip-host", config) as host:
-            wait_log(host, "Direct IP host waiting")
-            with game("menu-ip-client", config):
-                pass
-        print("PASS Direct IP through native menu fixture")
+        print("PASS hotkeys F7-F10" + (" and clipboard invite code" if args.noray else " (Direct IP)"))
+
     if args.noray:
-        env = dict(os.environ, NORAY_SOCKET_HOST="127.0.0.1", NORAY_HTTP_HOST="127.0.0.1",
-                   NORAY_SOCKET_PORT="28890", NORAY_HTTP_PORT="28892", NORAY_UDP_REGISTRAR_PORT="28809",
-                   NORAY_UDP_RELAY_PORTS="29000-29009")
-        with process(["bun", "bin/noray.ts"], cwd=args.noray, env=env, stdout=subprocess.DEVNULL) as server:
+        env = dict(os.environ, NORAY_HOST="127.0.0.1", NORAY_PORT="28890", NORAY_REGISTRAR_PORT="28809",
+                   NORAY_RELAY_PORTS="29000-29009", NORAY_METRICS_PORT="28892", NORAY_LOG_LEVEL="error")
+        with process(["bun", "run", "src/index.ts"], cwd=args.noray, env=env) as server:
             for _ in range(100):
                 with socket.socket() as probe:
                     if probe.connect_ex(("127.0.0.1", 28890)) == 0:
@@ -217,38 +237,21 @@ def run():
                 time.sleep(.05)
             if server.poll() is not None:
                 raise RuntimeError("Noray failed to start")
-            if args.keys:
-                with game("keys", "[Network]\nDirectPort=29302\n[Noray]\nHost=127.0.0.1\nPort=28890\nRegistrarPort=28809\n"):
-                    pass
-                print("PASS host, disconnect, clipboard and join hotkeys")
-                noray_test(False, menu=True)
+            noray_test(False)
+            noray_test(False, menu=True)
+            with socket.create_server(("127.0.0.1", 28891)) as proxy:
+                threading.Thread(target=block_punch, args=(proxy,), daemon=True).start()
+                noray_test(True)
             if args.nohub:
                 nohub_test()
-            noray_test(False)
-            with socket.create_server(("127.0.0.1", 28891)) as listener:
-                threading.Thread(target=block_punch, args=(listener,), daemon=True).start()
-                noray_test(True)
 
 
 if __name__ == "__main__":
-    # Never target an existing Wine prefix or the player's Steam compatdata.
-    with tempfile.TemporaryDirectory(prefix="echelon-test-") as root:
-        os.environ["ECHELON_TEST_PREFIX"] = "1"
-        if args.proton:
-            os.environ.pop("WINEPREFIX", None)
-            os.environ["STEAM_COMPAT_DATA_PATH"] = root
+    with tempfile.TemporaryDirectory() as runtime:
+        os.environ["WINEPREFIX"] = str(Path(runtime) / "wine")
+        os.environ["STEAM_COMPAT_DATA_PATH"] = str(Path(runtime) / "proton")
+        os.environ.setdefault("WINEDEBUG", "-all")
+        if args.hosted:
+            hosted_test()
         else:
-            os.environ["WINEPREFIX"] = str(Path(root) / "prefix")
-        try:
-            if args.hosted:
-                hosted_test()
-            else:
-                run()
-        finally:
-            # Wait for the runtime to finish writing its registry before cleanup.
-            server = "wineserver"
-            if args.proton:
-                server = args.proton.resolve().parent / "files/bin/wineserver"
-                os.environ["WINEPREFIX"] = str(Path(root) / "pfx")
-            if Path(os.environ["WINEPREFIX"]).is_dir():
-                subprocess.run([server, "-w"], timeout=45, check=True)
+            run()

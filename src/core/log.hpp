@@ -2,16 +2,16 @@
 
 #include <string>
 
-namespace echelon::log {
+namespace scconline::log {
 
-// Opens base.log, or base.2.log and so on while another process writes the
-// earlier file. The same folder may be reached through several drive letters.
-void init(const std::string& base, bool enabled);
+// Opens <folder>\.log\<stem>.log, or <stem>.2.log while another process writes
+// the earlier file. Creates the .log folder if needed.
+void init(const std::string& folder, const std::string& stem, bool enabled);
 void shutdown();
 void write(const char* level, const char* fmt, ...);
 
-} // namespace echelon::log
+} // namespace scconline::log
 
-#define ECHELON_INFO(fmt, ...)  ::echelon::log::write("INFO",  fmt, ##__VA_ARGS__)
-#define ECHELON_WARN(fmt, ...)  ::echelon::log::write("WARN",  fmt, ##__VA_ARGS__)
-#define ECHELON_ERROR(fmt, ...) ::echelon::log::write("ERROR", fmt, ##__VA_ARGS__)
+#define SCC_INFO(...)  ::scconline::log::write("INFO",  __VA_ARGS__)
+#define SCC_WARN(...)  ::scconline::log::write("WARN",  __VA_ARGS__)
+#define SCC_ERROR(...) ::scconline::log::write("ERROR", __VA_ARGS__)

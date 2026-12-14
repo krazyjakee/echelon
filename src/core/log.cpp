@@ -8,7 +8,7 @@
 #include <mutex>
 #include <string>
 
-namespace echelon::log {
+namespace scconline::log {
 
 namespace {
 std::mutex g_mutex;
@@ -16,16 +16,17 @@ FILE* g_file = nullptr;
 bool g_enabled = false;
 } // namespace
 
-void init(const std::string& base, bool enabled) {
+void init(const std::string& folder, const std::string& stem, bool enabled) {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_enabled = enabled;
-    if (!g_enabled) {
-        return;
-    }
+    if (!g_enabled) return;
     if (g_file) {
         std::fclose(g_file);
         g_file = nullptr;
     }
+    const std::string log_dir = folder + "\\.log";
+    CreateDirectoryA(log_dir.c_str(), nullptr);
+    const std::string base = log_dir + "\\" + stem;
     for (int n = 1; n <= 16 && !g_file; ++n) {
         const auto path = base + (n > 1 ? "." + std::to_string(n) : std::string()) + ".log";
         HANDLE handle = CreateFileA(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
@@ -58,9 +59,7 @@ void shutdown() {
 
 void write(const char* level, const char* fmt, ...) {
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (!g_enabled || !g_file) {
-        return;
-    }
+    if (!g_enabled || !g_file) return;
 
     SYSTEMTIME st{};
     GetLocalTime(&st);
@@ -76,4 +75,4 @@ void write(const char* level, const char* fmt, ...) {
     std::fflush(g_file);
 }
 
-} // namespace echelon::log
+} // namespace scconline::log

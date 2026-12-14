@@ -1,6 +1,9 @@
 #pragma once
+
 #include "core/config.hpp"
 
-namespace echelon::menu {
+namespace scconline::menu {
+
 void install(const Config& cfg);
-}
+
+} // namespace scconline::menu

@@ -299,15 +299,7 @@ void test_menu(std::string mode) {
     vtable[30] = reinterpret_cast<void*>(set_bool);
     vtable[31] = reinterpret_cast<void*>(resize);
     Flash f{vtable};
-    const bool skip = mode != "menu-intros";
-    startup_movie();
-    CHECK(movie_count == int(!skip));
     Flash other{vtable};
-    CHECK(f.send("ResetPressStart", "") == 17);
-    CHECK(frame(&other, nullptr, 0) == 42 && !other.presses && !f.presses);
-    CHECK(frame(&f, nullptr, 0) == 42 && f.presses == int(skip));
-    CHECK(f.send("ResetPressStart", "") == 17);
-    CHECK(frame(&f, nullptr, 0) == 42 && f.presses == int(skip));
     CHECK(f.send("SetUPlayFlag", "") == 17);
     f.setup();
     if (mode == "menu-off") {
@@ -321,7 +313,19 @@ void test_menu(std::string mode) {
     if (mode == "menu-compact") expected.front() = 8109;
     if (mode == "menu-local") expected = {8103, 8104, 3, 8105, 8106};
     if (mode == "menu-nohub-off") expected.erase(expected.begin());
+    if (mode == "menu-splitscreen") expected = {1, 8101, 8102, 8110, 2, 8105, 8106};
     CHECK(f.ids == expected);
+    if (mode == "menu-splitscreen") {
+        f.select(2);
+        CHECK(f.labels[f.index] == L"SPLIT SCREEN");
+        CHECK(f.accept() == 17);
+        f.select(8110);
+        CHECK(f.labels[f.index] == L"LOCAL / DIRECT");
+        CHECK(f.accept() == 1 && f.ids == std::vector<int>({8103, 8104, 3, 8105, 8106, 8111}));
+        f.select(3);
+        CHECK(f.labels[f.index] == L"LOCAL PLAY" && f.accept() == 17);
+        return;
+    }
     auto direct_menu = [&] {
         if (mode == "menu-local") return;
         f.select(8110);

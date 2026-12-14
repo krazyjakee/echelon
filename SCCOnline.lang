@@ -1,0 +1,66 @@
+# Translations for SCCOnline.ini (SCC Mod Manager)
+
+en=ONLINE CO-OP
+fr=COOP EN LIGNE
+it=CO-OP ONLINE
+de=ONLINE-KOOP
+es=COOP EN LÍNEA
+nb=ONLINE CO-OP
+nl=ONLINE CO-OP
+sv=ONLINE CO-OP
+da=ONLINE CO-OP
+ru=ОНЛАЙН-КООП
+uk=ОНЛАЙН-КООП
+zh=在线合作
+
+en=Internet co-op with invite codes, public matchmaking, relay fallback and Direct IP.
+fr=Coop sur Internet avec codes d'invitation, matchmaking public, relais et IP directe.
+it=Co-op su Internet con codici di invito, matchmaking pubblico, relay e IP diretto.
+de=Internet-Koop mit Einladungscodes, öffentlichem Matchmaking, Relay und Direct-IP.
+es=Cooperativo por Internet con códigos de invitación, emparejamiento público, relé e IP directa.
+nb=Internett-samarbeid med invitasjonskoder, offentlig matchmaking, relé og direkte IP.
+nl=Internet-co-op met uitnodigingscodes, openbare matchmaking, relay en direct IP.
+sv=Internet-co-op med inbjudningskoder, publik matchmaking, relä och direkt-IP.
+da=Internet-co-op med invitationskoder, offentlig matchmaking, relæ og direkte IP.
+ru=Сетевой кооператив с кодами приглашения, открытым подбором, ретрансляцией и Direct IP.
+uk=Мережевий кооператив із кодами запрошення, відкритим підбором, ретрансляцією та Direct IP.
+zh=支持邀请码、公开匹配、中继回退与直连 IP 的互联网合作模式。
+
+en=STANDARD
+fr=STANDARD
+it=STANDARD
+de=STANDARD
+es=ESTÁNDAR
+nb=STANDARD
+nl=STANDAARD
+sv=STANDARD
+da=STANDARD
+ru=СТАНДАРТ
+uk=СТАНДАРТ
+zh=标准
+
+en=RELAY ONLY
+fr=RELAIS UNIQUEMENT
+it=SOLO RELAY
+de=NUR RELAY
+es=SOLO RELÉ
+nb=KUN RELÉ
+nl=ALLEEN RELAY
+sv=ENDAST RELÄ
+da=KUN RELÆ
+ru=ТОЛЬКО РЕЛЕ
+uk=ЛИШЕ РЕЛЕ
+zh=仅中继
+
+en=DIRECT IP ONLY
+fr=IP DIRECTE UNIQUEMENT
+it=SOLO IP DIRETTO
+de=NUR DIRECT-IP
+es=SOLO IP DIRECTA
+nb=KUN DIREKTE IP
+nl=ALLEEN DIRECT IP
+sv=ENDAST DIREKT-IP
+da=KUN DIREKTE IP
+ru=ТОЛЬКО DIRECT IP
+uk=ЛИШЕ DIRECT IP
+zh=仅直连 IP

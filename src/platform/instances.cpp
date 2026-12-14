@@ -1,39 +1,69 @@
 #include "platform/instances.hpp"
-#include "core/imports.hpp"
+#include "core/log.hpp"
 
 #include <windows.h>
+#include <MinHook.h>
+#include <atomic>
 #include <cstring>
 #include <string>
 
-namespace echelon::instances {
+namespace scconline::instances {
 namespace {
-int current = 0;
 
-// The game creates this single-count semaphore after loading Echelon and
-// exits if another process already owns it. An unnamed one is always free.
-HANDLE WINAPI create_semaphore(LPSECURITY_ATTRIBUTES security, LONG initial, LONG maximum, LPCSTR name) {
-    if (name && !std::strcmp(name, "sc5_semaphore")) name = nullptr;
-    return CreateSemaphoreA(security, initial, maximum, name);
+std::atomic<int> g_slot{1};
+HANDLE g_marker = nullptr;
+
+using CreateSemaphoreAFn = HANDLE(WINAPI*)(LPSECURITY_ATTRIBUTES, LONG, LONG, LPCSTR);
+CreateSemaphoreAFn g_orig_create_semaphore = nullptr;
+
+HANDLE WINAPI hook_create_semaphore(LPSECURITY_ATTRIBUTES attrs, LONG initial, LONG maximum, LPCSTR name) {
+    if (name && std::strcmp(name, "sc5_semaphore") == 0) {
+        SCC_INFO("Dropped single-instance semaphore name for multi-copy launch");
+        return g_orig_create_semaphore(attrs, initial, maximum, nullptr);
+    }
+    return g_orig_create_semaphore(attrs, initial, maximum, name);
 }
-}
+
+} // namespace
 
 int claim() {
-    // The game sets SO_REUSEADDR, so copies would silently share its fixed
-    // ports. Count every copy in the session, whatever folder it runs from.
-    for (int n = 1; n <= 16 && !current; ++n) {
-        const auto name = "Local\\echelon_instance_" + std::to_string(n);
-        HANDLE mutex = CreateMutexA(nullptr, FALSE, name.c_str());
-        if (!mutex) break;
-        // Keep the handle for the life of the process to hold this number.
-        if (GetLastError() == ERROR_ALREADY_EXISTS) CloseHandle(mutex);
-        else current = n;
+    if (g_marker) return g_slot.load();
+    for (int n = 1; n <= 16; ++n) {
+        const std::string name = "Local\\SCCOnlineInstance_" + std::to_string(n);
+        SetLastError(0);
+        HANDLE handle = CreateMutexA(nullptr, FALSE, name.c_str());
+        if (!handle) continue;
+        if (GetLastError() == ERROR_ALREADY_EXISTS) {
+            CloseHandle(handle);
+            continue;
+        }
+        g_marker = handle;
+        g_slot.store(n);
+        return n;
     }
-    return current;
+    return g_slot.load();
 }
 
-int slot() { return current; }
+int slot() {
+    return g_slot.load();
+}
 
 bool allow_multiple() {
-    return hook("KERNEL32.dll", "CreateSemaphoreA", create_semaphore);
+    if (g_orig_create_semaphore) return true;
+    HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
+    if (!kernel32) return false;
+    void* target = reinterpret_cast<void*>(GetProcAddress(kernel32, "CreateSemaphoreA"));
+    if (!target) return false;
+    if (MH_CreateHook(target, reinterpret_cast<void*>(&hook_create_semaphore),
+                      reinterpret_cast<void**>(&g_orig_create_semaphore)) != MH_OK) {
+        return false;
+    }
+    if (MH_EnableHook(target) != MH_OK) {
+        MH_RemoveHook(target);
+        g_orig_create_semaphore = nullptr;
+        return false;
+    }
+    return true;
 }
-}
+
+} // namespace scconline::instances

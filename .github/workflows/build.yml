@@ -1,50 +1,76 @@
-name: Build and test
+name: Build
 
+# Every push to a branch (tags excluded) and every pull request:
+# builds with MSVC (scc-hello contract) and runs full Wine/MinGW integration tests.
 on:
   push:
-    branches: [main]
-    tags: ['v*']
+    branches: ["**"]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  win32:
-    runs-on: ubuntu-24.04
+  windows:
+    runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Install the x86 toolchain and Wine
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install blake3 (for the hash in mods.json)
+        run: python -m pip install --disable-pip-version-check blake3
+
+      - name: Build
+        shell: cmd
+        run: build.bat
+
+      - name: Test
+        shell: cmd
+        run: tests\run.bat
+
+      - name: Keep the release files
+        uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: out/release/
+          if-no-files-found: error
+
+  linux-wine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install x86 MinGW toolchain, Python blake3 and Wine
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build g++-mingw-w64-i686 wine wine32:i386 wine64 \
-            xvfb xauth libgl1-mesa-dri:i386 libgl1:i386
+            xvfb xauth python3-pip
+          python3 -m pip install --break-system-packages --disable-pip-version-check blake3
 
-      - name: Build the release and integration driver
+      - name: Cross-build and validate package
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake -DECHELON_TESTS=ON
-          cmake --build build --target package
-          python3 tests/package.py build
+            -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake -DSCCONLINE_TESTS=ON
+          cmake --build build
+          python3 tests/package.py build --repo "${{ github.repository }}"
 
-      - name: Exercise the DLL on Wine
+      - name: Run Wine integration suite
         env:
           WINEDEBUG: -all
-          LIBGL_ALWAYS_SOFTWARE: '1'
-        run: xvfb-run -a python3 -u tests/integration.py build --keys --video
-
-      - name: Save the verified ZIP and checksum
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: Echelon-win32
-          if-no-files-found: error
-          path: |
-            build/Echelon-win32.zip
-            build/Echelon-win32.zip.sha256
+        run: xvfb-run -a python3 -u tests/integration.py build --keys

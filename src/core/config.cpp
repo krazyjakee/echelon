@@ -1,10 +1,23 @@
 #include "core/config.hpp"
 
 #include <windows.h>
+#include <algorithm>
+#include <cctype>
+#include <mutex>
 
-namespace echelon {
+namespace scconline {
 
 namespace {
+
+std::mutex g_config_mutex;
+Config g_config{};
+
+std::string trim(std::string value) {
+    auto not_space = [](unsigned char ch) { return !std::isspace(ch); };
+    value.erase(value.begin(), std::find_if(value.begin(), value.end(), not_space));
+    value.erase(std::find_if(value.rbegin(), value.rend(), not_space).base(), value.end());
+    return value;
+}
 
 bool read_bool(const char* section, const char* key, bool fallback, const std::string& path) {
     return GetPrivateProfileIntA(section, key, fallback ? 1 : 0, path.c_str()) != 0;
@@ -15,75 +28,112 @@ uint16_t read_u16(const char* section, const char* key, uint16_t fallback, const
     return val > 0 && val <= 65535 ? static_cast<uint16_t>(val) : fallback;
 }
 
+uint16_t read_u16_or_zero(const char* section, const char* key, uint16_t fallback, const std::string& path) {
+    const UINT val = GetPrivateProfileIntA(section, key, fallback, path.c_str());
+    return val <= 65535 ? static_cast<uint16_t>(val) : fallback;
+}
+
 std::string read_string(const char* section, const char* key, const char* fallback, const std::string& path) {
     char buf[512]{};
     GetPrivateProfileStringA(section, key, fallback, buf, sizeof(buf), path.c_str());
-    return std::string(buf);
+    return trim(std::string(buf));
+}
+
+uint16_t detect_sync_port(const std::string& folder, uint16_t configured) {
+    if (configured >= 1024) return configured;
+    const std::string sync_ini = folder + "\\Conviction.Sync.ini";
+    if (GetFileAttributesA(sync_ini.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        const UINT val = GetPrivateProfileIntA("Sync", "Port", 9113, sync_ini.c_str());
+        if (val >= 1024 && val <= 65535) return static_cast<uint16_t>(val);
+    }
+    return 9113;
 }
 
 } // namespace
 
-std::string get_module_dir() {
-    HMODULE self = nullptr;
-    GetModuleHandleExA(
-        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-        reinterpret_cast<LPCSTR>(&get_module_dir),
-        &self);
-
-    char path[MAX_PATH]{};
-    const DWORD len = GetModuleFileNameA(self, path, MAX_PATH);
-    if (len == 0 || len >= MAX_PATH) {
-        return ".";
+ModulePaths resolve_module_paths(HMODULE module) {
+    ModulePaths result{".", "SCCOnline", ".\\SCCOnline.ini"};
+    if (!module) {
+        GetModuleHandleExA(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCSTR>(&resolve_module_paths),
+            &module);
     }
+    char path[MAX_PATH]{};
+    const DWORD len = GetModuleFileNameA(module, path, MAX_PATH);
+    if (len == 0 || len >= MAX_PATH) return result;
 
     std::string full(path, len);
     const auto sep = full.find_last_of("\\/");
-    return sep == std::string::npos ? "." : full.substr(0, sep);
+    result.folder = sep == std::string::npos ? "." : full.substr(0, sep);
+    std::string file = sep == std::string::npos ? full : full.substr(sep + 1);
+    const auto dot = file.find_last_of('.');
+    if (dot != std::string::npos && dot > 0) file.resize(dot);
+    if (!file.empty()) result.stem = file;
+    result.ini = result.folder + "\\" + result.stem + ".ini";
+    return result;
 }
 
-Config load_config(const std::string& ini_path) {
+Config load_config(const ModulePaths& paths, GameBuild build) {
+    const auto& ini = paths.ini;
     Config cfg{};
-    cfg.enable_logging      = read_bool("General", "EnableLogging", cfg.enable_logging, ini_path);
 
-    cfg.skip_intros         = read_bool("General", "SkipIntros", cfg.skip_intros, ini_path);
-    cfg.skip_ubisoft_connect = read_bool("General", "SkipUbisoftConnect", cfg.skip_ubisoft_connect, ini_path);
-    cfg.multiple_instances  = read_bool("General", "MultipleInstances", cfg.multiple_instances, ini_path);
+    cfg.enabled            = read_bool("Online", "Enabled", cfg.enabled, ini);
+    cfg.native_menu        = read_bool("Online", "NativeMenu", cfg.native_menu, ini);
+    cfg.hotkeys            = read_bool("Online", "Hotkeys", cfg.hotkeys, ini);
+    const uint16_t raw_sync = read_u16_or_zero("Online", "SyncPort", 0, ini);
+    cfg.sync_port          = detect_sync_port(paths.folder, raw_sync);
+    cfg.config_server      = read_bool("Online", "ConfigServer", cfg.config_server, ini);
+    cfg.multiple_instances = read_bool("Online", "MultipleInstances", cfg.multiple_instances, ini);
+    cfg.enable_logging     = read_bool("Online", "Log", cfg.enable_logging, ini);
 
-    cfg.fix_cpu_affinity    = read_bool("Performance", "FixCpuAffinity", cfg.fix_cpu_affinity, ini_path);
-    cfg.disable_eco_qos     = read_bool("Performance", "DisableEcoQoS", cfg.disable_eco_qos, ini_path);
-    cfg.force_d3dx_ref_math = read_bool("Determinism", "ForceD3DXRefMath", cfg.force_d3dx_ref_math, ini_path);
+    cfg.direct_port        = read_u16("Direct", "Port", cfg.direct_port, ini);
+    cfg.direct_host        = read_bool("Direct", "Host", false, ini);
+    cfg.direct_ip          = read_string("Direct", "Address", "", ini);
 
-    cfg.dpi_aware           = read_bool("Window", "DpiAware", cfg.dpi_aware, ini_path);
-    cfg.auto_resolution     = read_bool("Video", "AutoResolution", cfg.auto_resolution, ini_path);
-    cfg.auto_quality        = read_bool("Video", "AutoQuality", cfg.auto_quality, ini_path);
-    cfg.borderless_window   = read_bool("Window", "Borderless", cfg.borderless_window, ini_path);
+    cfg.enable_noray       = read_bool("Noray", "Enabled", cfg.enable_noray, ini);
+    cfg.noray_host         = read_string("Noray", "Host", cfg.noray_host.c_str(), ini);
+    cfg.noray_port         = read_u16("Noray", "Port", cfg.noray_port, ini);
+    cfg.registrar_port     = read_u16("Noray", "RegistrarPort", cfg.registrar_port, ini);
+    cfg.noray_auto_host    = read_bool("Noray", "AutoHost", false, ini);
+    cfg.relay_only         = read_bool("Noray", "RelayOnly", false, ini);
+    cfg.noray_join_oid     = read_string("Noray", "JoinCode", "", ini);
 
-    cfg.width               = read_u16("Window", "Width", 0, ini_path);
-    cfg.height              = read_u16("Window", "Height", 0, ini_path);
-    cfg.monitor             = read_u16("Window", "Monitor", 0, ini_path);
-    if (cfg.width < 320 || cfg.height < 200 || cfg.width > 16384 || cfg.height > 16384)
-        cfg.width = cfg.height = 0;
+    cfg.enable_nohub       = read_bool("Nohub", "Enabled", cfg.enable_nohub, ini);
+    cfg.original_find_game = read_bool("Nohub", "OriginalUI", cfg.original_find_game, ini);
+    cfg.nohub_host         = read_string("Nohub", "Host", cfg.nohub_host.c_str(), ini);
+    cfg.nohub_port         = read_u16("Nohub", "Port", cfg.nohub_port, ini);
+    cfg.nohub_game         = read_string("Nohub", "Game", "", ini);
+    if (cfg.nohub_game.empty()) cfg.nohub_game = default_nohub_game(build);
 
-    cfg.enable_lan_fix      = read_bool("Network", "EnableLanFix", cfg.enable_lan_fix, ini_path);
-    cfg.native_menu         = read_bool("Network", "NativeMenu", cfg.native_menu, ini_path);
-    cfg.hotkeys             = read_bool("Network", "Hotkeys", cfg.hotkeys, ini_path);
-    cfg.direct_host         = read_bool("Network", "Host", false, ini_path);
-    cfg.direct_ip           = read_string("Network", "DirectIP", "", ini_path);
-    cfg.direct_port         = read_u16("Network", "DirectPort", cfg.direct_port, ini_path);
-
-    cfg.enable_noray        = read_bool("Noray", "Enabled", cfg.enable_noray, ini_path);
-    cfg.noray_host          = read_string("Noray", "Host", cfg.noray_host.c_str(), ini_path);
-    cfg.noray_port          = read_u16("Noray", "Port", cfg.noray_port, ini_path);
-    cfg.registrar_port      = read_u16("Noray", "RegistrarPort", cfg.registrar_port, ini_path);
-    cfg.noray_auto_host     = read_bool("Noray", "AutoHost", false, ini_path);
-    cfg.relay_only          = read_bool("Noray", "RelayOnly", false, ini_path);
-    cfg.noray_join_oid      = read_string("Noray", "JoinCode", "", ini_path);
-    cfg.enable_nohub        = read_bool("Nohub", "Enabled", cfg.enable_nohub, ini_path);
-    cfg.original_find_game  = read_bool("Nohub", "OriginalUI", cfg.original_find_game, ini_path);
-    cfg.nohub_host          = read_string("Nohub", "Host", cfg.nohub_host.c_str(), ini_path);
-    cfg.nohub_port          = read_u16("Nohub", "Port", cfg.nohub_port, ini_path);
-    cfg.nohub_game          = read_string("Nohub", "Game", cfg.nohub_game.c_str(), ini_path);
     return cfg;
 }
 
-} // namespace echelon
+void set_config(const Config& cfg) {
+    std::lock_guard<std::mutex> lock(g_config_mutex);
+    g_config = cfg;
+}
+
+void reload_live_config(const ModulePaths& paths, GameBuild build) {
+    const Config fresh = load_config(paths, build);
+    std::lock_guard<std::mutex> lock(g_config_mutex);
+    // Keep startup-only (`restart`) fields fixed while applying live keys.
+    g_config.hotkeys        = fresh.hotkeys;
+    g_config.direct_port    = fresh.direct_port;
+    g_config.enable_noray   = fresh.enable_noray;
+    g_config.noray_host     = fresh.noray_host;
+    g_config.noray_port     = fresh.noray_port;
+    g_config.registrar_port = fresh.registrar_port;
+    g_config.relay_only     = fresh.relay_only;
+    g_config.enable_nohub   = fresh.enable_nohub;
+    g_config.nohub_host     = fresh.nohub_host;
+    g_config.nohub_port     = fresh.nohub_port;
+    g_config.nohub_game     = fresh.nohub_game;
+}
+
+Config get_config() {
+    std::lock_guard<std::mutex> lock(g_config_mutex);
+    return g_config;
+}
+
+} // namespace scconline

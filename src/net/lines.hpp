@@ -1,18 +1,21 @@
 #pragma once
+
 #include "net/socket.hpp"
 #include <string>
+#include <string_view>
 
-namespace echelon::net {
-// Bounded, newline-delimited control messages for Noray and nohub.
+namespace scconline::net {
+
 class Lines {
     Socket tcp;
     std::string buffer;
 public:
     bool open(const std::string& host, uint16_t port, sockaddr_in* remote = nullptr);
-    SOCKET socket_handle() const { return tcp.value; }
-    bool buffered() const { return buffer.find('\n') != std::string::npos; }
-    bool send(std::string_view data) { return send_all(tcp, data); }
-    bool read(std::string& line, ULONGLONG deadline);
     void close() { tcp.close(); buffer.clear(); }
+    bool send(std::string_view text) const { return tcp != INVALID_SOCKET && send_all(tcp, text); }
+    bool read(std::string& line, ULONGLONG deadline);
+    bool buffered() const { return !buffer.empty(); }
+    SOCKET socket() const { return tcp; }
 };
-}
+
+} // namespace scconline::net

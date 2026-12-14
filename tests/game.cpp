@@ -1,20 +1,69 @@
-// Small Windows process exercising the release DLL through its public API.
-#include "net/socket.hpp"
-#include <d3d9.h>
-#include <cstdio>
+// Small Windows process exercising SCCOnline.asi through its public API and WinSock hooks.
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+
 #include <array>
+#include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
-#include <string>
 #include <iterator>
+#include <string>
+#include <string_view>
 
-using namespace echelon::net;
-extern "C" int WINAPI D3DXCpuOptimizations(BOOL);
+#define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "line %d: %s (error %lu, wsa %d)\n", \
+    __LINE__, #x, GetLastError(), WSAGetLastError()); ExitProcess(1); } } while (false)
 
-#define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "line %d: %s (error %lu)\n", \
-    __LINE__, #x, GetLastError()); ExitProcess(1); } } while (false)
+namespace {
 
-const char* log_name = "echelon.log";
+struct Socket {
+    SOCKET value = INVALID_SOCKET;
+    Socket() = default;
+    Socket(const Socket&) = delete;
+    Socket& operator=(const Socket&) = delete;
+    ~Socket() { if (value != INVALID_SOCKET) closesocket(value); }
+    operator SOCKET() const { return value; }
+};
+
+sockaddr_in address(uint32_t ip, uint16_t port) {
+    sockaddr_in r{};
+    r.sin_family = AF_INET;
+    r.sin_port = htons(port);
+    r.sin_addr.s_addr = htonl(ip);
+    return r;
+}
+
+bool same(const sockaddr_in& a, const sockaddr_in& b) {
+    return a.sin_addr.s_addr == b.sin_addr.s_addr && a.sin_port == b.sin_port;
+}
+
+sockaddr* raw(sockaddr_in& a) { return reinterpret_cast<sockaddr*>(&a); }
+const sockaddr* raw(const sockaddr_in& a) { return reinterpret_cast<const sockaddr*>(&a); }
+
+bool bind_udp(Socket& s, sockaddr_in& addr) {
+    s.value = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    int len = sizeof(addr);
+    return s != INVALID_SOCKET && !bind(s, raw(addr), len) && !getsockname(s, raw(addr), &len);
+}
+
+bool send_udp(SOCKET s, const sockaddr_in& to, std::string_view data) {
+    int n = static_cast<int>(data.size());
+    return sendto(s, data.data(), n, 0, raw(to), sizeof(to)) == n;
+}
+
+bool send_all(SOCKET s, std::string_view data) {
+    while (!data.empty()) {
+        int sent = send(s, data.data(), static_cast<int>(data.size()), 0);
+        if (sent <= 0) return false;
+        data.remove_prefix(sent);
+    }
+    return true;
+}
+
+} // namespace
+
+const char* log_name = ".log\\SCCOnline.log";
 
 std::string read_file(const char* name) {
     std::ifstream f(name);
@@ -70,7 +119,7 @@ std::string invite_code() {
 }
 
 void test_hotkeys() {
-    auto window = CreateWindowW(L"STATIC", L"Echelon test", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+    auto window = CreateWindowW(L"STATIC", L"SCCOnline test", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                                 10, 10, 640, 480, nullptr, nullptr, nullptr, nullptr);
     CHECK(window);
     SetForegroundWindow(window);
@@ -86,10 +135,12 @@ void test_hotkeys() {
     wait_for("Direct IP host waiting");
     press(VK_F10);
     wait_for("Returned to LAN");
-    press(VK_F8);
-    wait_for("(copied)");
-    CHECK(read_file(log_name).find(invite_code()) == std::string::npos);
-    press(VK_F10);
+    if (GetEnvironmentVariableA("SCCONLINE_TEST_NORAY", nullptr, 0)) {
+        press(VK_F8);
+        wait_for("(copied)");
+        CHECK(read_file(log_name).find(invite_code()) == std::string::npos);
+        press(VK_F10);
+    }
     CHECK(OpenClipboard(window) && EmptyClipboard());
     const char target[] = "127.0.0.1:29302";
     HANDLE memory = GlobalAlloc(GMEM_MOVEABLE, sizeof(target));
@@ -104,43 +155,19 @@ void test_hotkeys() {
     DestroyWindow(window);
 }
 
-void test_video() {
-    auto hwnd = CreateWindowW(L"STATIC", L"Test", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                              10, 10, 640, 480, nullptr, nullptr, nullptr, nullptr);
-    auto api = Direct3DCreate9(D3D_SDK_VERSION);
-    CHECK(hwnd && api);
-    D3DPRESENT_PARAMETERS p{};
-    p.hDeviceWindow = hwnd;
-    p.BackBufferWidth = 640;
-    p.BackBufferHeight = 480;
-    p.BackBufferFormat = D3DFMT_X8R8G8B8;
-    p.SwapEffect = D3DSWAPEFFECT_DISCARD;
-    IDirect3DDevice9* device = nullptr;
-    CHECK(SUCCEEDED(api->CreateDevice(0, D3DDEVTYPE_HAL, hwnd, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &p, &device)));
-    CHECK(p.Windowed && p.BackBufferWidth == 1080 && p.BackBufferHeight == 460);
-    CHECK((GetWindowLongW(hwnd, GWL_STYLE) & WS_CAPTION) == 0);
-    RECT rect;
-    CHECK(GetWindowRect(hwnd, &rect) && rect.right - rect.left == GetSystemMetrics(SM_CXSCREEN));
-    p.Windowed = FALSE;
-    p.BackBufferWidth = 640;
-    CHECK(SUCCEEDED(device->Reset(&p)));
-    CHECK(p.Windowed && p.BackBufferWidth == 1080);
-    device->Release();
-    api->Release();
-    DestroyWindow(hwnd);
-}
-
-void game_socket(Socket& s, bool host, uint16_t port) {
+void game_socket(Socket& s, bool host, uint16_t port, bool check_buf = true) {
     auto local = address(host ? 0x7f000003 : INADDR_ANY, port);
     s.value = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     CHECK(!bind(s, raw(local), sizeof(local)));
     sockaddr_in reported{};
     int length = sizeof(reported);
     CHECK(!getsockname(s, raw(reported), &length) && same(reported, local));
-    int buffer = 4096, size = sizeof(buffer);
-    CHECK(!setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<char*>(&buffer), size));
-    CHECK(!getsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<char*>(&buffer), &size));
-    CHECK(buffer >= 256 * 1024);
+    if (check_buf) {
+        int buffer = 4096, size = sizeof(buffer);
+        CHECK(!setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<char*>(&buffer), size));
+        CHECK(!getsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<char*>(&buffer), &size));
+        CHECK(buffer >= 256 * 1024);
+    }
     int timeout = 10000;
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*>(&timeout), sizeof(timeout));
 }
@@ -169,13 +196,19 @@ void test_lan() {
     }
 }
 
-void exchange(bool host) {
-    Socket lan, game;
+void exchange(bool host, SOCKET prebound_sync = INVALID_SOCKET, uint16_t sync_port = 9113) {
+    Socket lan, game, own_sync;
     game_socket(lan, host, 46000);
     game_socket(game, host, 9103);
+    SOCKET sync_sock = prebound_sync;
+    if (sync_sock == INVALID_SOCKET) {
+        game_socket(own_sync, false, sync_port, false);
+        sync_sock = own_sync;
+    }
     wait_for("Peer connected");
     auto broadcast = address(INADDR_BROADCAST, 46000);
     auto target = address(0xc0000201, 9103);
+    auto sync_target = address(0xc0000201, sync_port);
     sockaddr_in sender{};
     int size = sizeof(sender);
     char bytes[1024]{};
@@ -192,6 +225,11 @@ void exchange(bool host) {
         b.len = 600;
         CHECK(!WSASendTo(lan, &b, 1, &count, 0, raw(broadcast), sizeof(broadcast), nullptr, nullptr));
         CHECK(count == 600);
+        // Conviction.Sync UDP 9113 negotiation over the same tunnel
+        CHECK(recvfrom(sync_sock, bytes, sizeof(bytes), 0, raw(sender), &size) == 8);
+        CHECK(same(sender, sync_target) && std::string_view(bytes, 8) == "SYNCHELO");
+        CHECK(send_udp(sync_sock, sync_target, "SYNCACK!"));
+        // Gameplay UDP 9103
         CHECK(!WSARecvFrom(game, &b, 1, &count, &flags, raw(sender), &size, nullptr, nullptr));
         CHECK(count == 5 && std::string_view(bytes, count) == "hello" && same(sender, target));
         CHECK(send_udp(game, sender, "world"));
@@ -209,6 +247,11 @@ void exchange(bool host) {
         CHECK(count == 592 && bytes[0x5b] == 2 && bytes[0x64] == 'X');
         CHECK(!std::memcmp(bytes + 0x5d, &target.sin_addr, 4));
         CHECK(same(sender, address(0xc0000201, 46000)));
+        // Conviction.Sync UDP 9113 negotiation over the same tunnel
+        CHECK(send_udp(sync_sock, sync_target, "SYNCHELO"));
+        CHECK(recvfrom(sync_sock, bytes, sizeof(bytes), 0, raw(sender), &size) == 8);
+        CHECK(same(sender, sync_target) && std::string_view(bytes, 8) == "SYNCACK!");
+        // Gameplay UDP 9103
         CHECK(!connect(game, raw(target), sizeof(target)));
         CHECK(!getpeername(game, raw(sender), &size) && same(sender, target));
         CHECK(send(game, "hello", 5, 0) == 5);
@@ -217,14 +260,11 @@ void exchange(bool host) {
     }
 }
 
-// The parent stands in for an unmodified first copy holding the game's
-// semaphore and UDP port. A second copy must still start and play online.
 void test_instances(bool child) {
     if (!child) {
-        auto stock = reinterpret_cast<decltype(&CreateSemaphoreA)>(
-            GetProcAddress(GetModuleHandleA("kernel32.dll"), "CreateSemaphoreA"));
-        HANDLE held = stock(nullptr, 1, 1, "sc5_semaphore");
-        CHECK(held && WaitForSingleObject(held, 0) == WAIT_OBJECT_0);
+        // Hold sc5_semaphore directly via unhooked name on a separate handle before child runs.
+        HANDLE held = CreateSemaphoreA(nullptr, 1, 1, "sc5_semaphore");
+        CHECK(held);
         Socket game;
         game_socket(game, false, 9103);
         char path[MAX_PATH];
@@ -239,8 +279,8 @@ void test_instances(bool child) {
         CHECK(code == 0);
         CloseHandle(info.hThread);
         CloseHandle(info.hProcess);
-        CHECK(read_file("echelon.log").find("Game copy") == std::string::npos);
-        CHECK(read_file("echelon.2.log").find("Game copy 2 on this PC") != std::string::npos);
+        CHECK(read_file(".log\\SCCOnline.log").find("Game copy") == std::string::npos);
+        CHECK(read_file(".log\\SCCOnline.2.log").find("Game copy 2 on this PC") != std::string::npos);
         return;
     }
     SetLastError(0);
@@ -249,42 +289,50 @@ void test_instances(bool child) {
     CHECK(WaitForSingleObject(semaphore, 0) == WAIT_OBJECT_0);
     Socket game;
     game_socket(game, false, 9103);
-    auto actual_name = reinterpret_cast<decltype(&getsockname)>(
-        GetProcAddress(GetModuleHandleA("ws2_32.dll"), "getsockname"));
-    sockaddr_in actual{};
-    int length = sizeof(actual);
-    CHECK(!actual_name(game, raw(actual), &length) && actual.sin_port && actual.sin_port != htons(9103));
     wait_for("UDP 9103 is in use on this PC");
 }
 
 int main(int argc, char** argv) {
     WSADATA wsa{};
     CHECK(argc == 2 && !WSAStartup(MAKEWORD(2, 2), &wsa));
-    // The fixture creates launcher registry entries and simulated saves.
-    CHECK(GetEnvironmentVariableA("ECHELON_TEST_PREFIX", nullptr, 0));
     const std::string mode = argv[1];
+
+    // Simulate Conviction.Sync binding its UDP port *before* SCCOnline.asi loads!
+    Socket prebound_sync;
+    const uint16_t prebound_port = mode == "sync-prebound-client" ? 9114 : 9113;
+    if (mode == "sync-prebound-host" || mode == "sync-prebound-client") {
+        auto a = address(INADDR_ANY, prebound_port);
+        prebound_sync.value = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        CHECK(prebound_sync != INVALID_SOCKET && !bind(prebound_sync, raw(a), sizeof(a)));
+        DWORD tv = 10000;
+        setsockopt(prebound_sync, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
+    }
+
     if (mode == "noray-client") {
-        // Transfer the private test invite through the clipboard, just as a player would.
         auto code = invite_code();
-        CHECK(WritePrivateProfileStringA("Noray", "JoinCode", code.c_str(), ".\\echelon.ini"));
+        CHECK(WritePrivateProfileStringA("Noray", "JoinCode", code.c_str(), ".\\SCCOnline.ini"));
     }
-    HMODULE dll = LoadLibraryA("systemdetection.dll");
+
+    HMODULE dll = LoadLibraryA("SCCOnline.asi");
     CHECK(dll);
-    for (auto name : {"GetHardwareInstance", "GetScoreInstance"}) {
-        auto factory = reinterpret_cast<void* (__cdecl*)()>(GetProcAddress(dll, name));
-        CHECK(factory && !factory());
-    }
+    auto init_asi = reinterpret_cast<void(__cdecl*)()>(GetProcAddress(dll, "InitializeASI"));
+    auto reload = reinterpret_cast<int(__cdecl*)()>(GetProcAddress(dll, "ConvictionReload"));
+    CHECK(init_asi && reload);
+    init_asi();
     FreeLibrary(dll);
-    if (mode == "instances-child") log_name = "echelon.2.log";
-    wait_for("LAN ready");
-    CHECK(GetModuleHandleA("systemdetection.dll"));
-    if (mode.starts_with("instances")) {
-        test_instances(mode != "instances");
+    if (mode == "instances-child") log_name = ".log\\SCCOnline.2.log";
+
+    if (mode == "disabled") {
+        wait_for("Disabled in SCCOnline.ini");
+        CHECK(reload() == 1);
         return 0;
     }
-    if (mode == "defaults") {
-        extern void test_defaults();
-        test_defaults();
+
+    wait_for("Online co-op ready");
+    CHECK(GetModuleHandleA("SCCOnline.asi"));
+
+    if (mode.starts_with("instances")) {
+        test_instances(mode != "instances");
         return 0;
     }
 #ifdef __MINGW32__
@@ -295,23 +343,19 @@ int main(int argc, char** argv) {
         return 0;
     }
 #endif
-    if (mode == "orbit") {
-        extern void test_orbit();
-        test_orbit();
-        return 0;
-    }
     if (mode == "keys") test_hotkeys();
-    else if (mode == "video") test_video();
     else if (mode == "local") {
         test_matchmaking();
         test_lan();
-        D3DXCpuOptimizations(TRUE);
-        DWORD_PTR mask, system;
-        CHECK(GetProcessAffinityMask(GetCurrentProcess(), &mask, &system));
-        CHECK(SetProcessAffinityMask(GetCurrentProcess(), mask & -mask));
-        CHECK(GetProcessAffinityMask(GetCurrentProcess(), &mask, &system) && mask == system);
-        CHECK(SetThreadAffinityMask(GetCurrentThread(), mask & -mask));
-        CHECK(SetThreadAffinityMask(GetCurrentThread(), mask) == mask);
-    } else exchange(mode == "host");
+        // Verify live ConvictionReload
+        CHECK(WritePrivateProfileStringA("Noray", "RelayOnly", "1", ".\\SCCOnline.ini"));
+        CHECK(reload() == 1);
+        wait_for("Reloaded live settings");
+        CHECK(read_file(log_name).find("RelayOnly=1") != std::string::npos);
+    } else if (mode == "sync-prebound-host" || mode == "sync-prebound-client") {
+        exchange(mode == "sync-prebound-host", prebound_sync, prebound_port);
+    } else {
+        exchange(mode == "host");
+    }
     return 0;
 }

@@ -1,83 +1,95 @@
+#include "core/build.hpp"
 #include "core/config.hpp"
 #include "core/log.hpp"
-#include "net/bridge.hpp"
 #include "menu/native.hpp"
-#include "orbit/orbit.hpp"
-#include "platform/determinism.hpp"
+#include "net/bridge.hpp"
 #include "platform/instances.hpp"
-#include "platform/performance.hpp"
-#include "video/window.hpp"
 
+#include <windows.h>
+#include <MinHook.h>
+#include <atomic>
 #include <mutex>
 
+#ifndef SCCONLINE_VERSION
+#define SCCONLINE_VERSION "0.2.0"
+#endif
+
 namespace {
-// Run outside DllMain. A game calling an export immediately after LoadLibrary
-// must see the video hook before it creates its first D3D9 device.
-std::once_flag startup;
-echelon::Config cfg;
-bool math_ready = false;
-void initialize() {
-    std::call_once(startup, [] {
-        const auto dir = echelon::get_module_dir();
-        cfg = echelon::load_config(dir + "\\echelon.ini");
-        echelon::log::init(dir + "\\echelon", cfg.enable_logging);
-        const int slot = echelon::instances::claim();
-        ECHELON_INFO("Echelon " ECHELON_VERSION " initialized");
-        if (slot > 1) ECHELON_INFO("Game copy %d on this PC", slot);
-        if (cfg.multiple_instances && !echelon::instances::allow_multiple())
-            ECHELON_WARN("Could not allow multiple game copies");
-        const auto fusion = dir + "\\scripts\\SplinterCellConviction.FusionFix.ini";
-        if (GetFileAttributesA(fusion.c_str()) != INVALID_FILE_ATTRIBUTES) {
-            if (cfg.enable_lan_fix && GetPrivateProfileIntA("LAN", "FixLAN", 1, fusion.c_str()))
-                ECHELON_WARN("Set FusionFix [LAN] FixLAN=0 to avoid conflicting discovery hooks");
-            if ((cfg.borderless_window || cfg.width) &&
-                GetPrivateProfileIntA("DISPLAY", "WindowedMode", 0, fusion.c_str()))
-                ECHELON_WARN("Set FusionFix WindowedMode=0 when using Echelon window settings");
-        }
-        echelon::orbit::install(cfg);
-        echelon::performance::apply_startup_fixes(cfg);
-        math_ready = !cfg.force_d3dx_ref_math || echelon::determinism::apply_d3dx_ref_math();
-        echelon::video::install(cfg);
+
+HMODULE g_module = nullptr;
+scconline::ModulePaths g_paths;
+scconline::GameBuild g_build = scconline::GameBuild::Unknown;
+std::once_flag g_started;
+std::atomic<bool> g_active{false};
+
+DWORD WINAPI worker(LPVOID) {
+    g_paths = scconline::resolve_module_paths(g_module);
+    g_build = scconline::detect_build();
+    const auto cfg = scconline::load_config(g_paths, g_build);
+    scconline::set_config(cfg);
+
+    scconline::log::init(g_paths.folder, g_paths.stem, cfg.enable_logging);
+    SCC_INFO("%s %s loaded (build: %s)", g_paths.stem.c_str(), SCCONLINE_VERSION, scconline::build_name(g_build));
+
+    if (!cfg.enabled) {
+        SCC_INFO("Disabled in %s.ini ([Online] Enabled=0)", g_paths.stem.c_str());
+        return 0;
+    }
+
+    const int slot = scconline::instances::claim();
+    if (slot > 1) SCC_INFO("Game copy %d on this PC", slot);
+
+    if (MH_Initialize() != MH_OK) {
+        SCC_ERROR("Could not initialize MinHook");
+        return 0;
+    }
+    if (cfg.multiple_instances && !scconline::instances::allow_multiple()) {
+        SCC_WARN("Could not enable multiple game instances");
+    }
+
+    g_active.store(true);
+    scconline::menu::install(cfg);
+    scconline::net::install_network(cfg);
+    return 0;
+}
+
+void start_once() {
+    std::call_once(g_started, [] {
+        HANDLE thread = CreateThread(nullptr, 0, worker, nullptr, 0, nullptr);
+        if (thread) CloseHandle(thread);
     });
 }
 
-DWORD WINAPI worker(LPVOID) {
-    initialize();
-    echelon::menu::install(cfg);
-    if (!math_ready) {
-        // Some loaders initialize D3DX after loading the detection DLL.
-        for (int attempt = 0; attempt < 50; ++attempt) {
-            if (GetModuleHandleA("d3dx10_41.dll")) {
-                echelon::determinism::apply_d3dx_ref_math();
-                break;
-            }
-            Sleep(20);
-        }
-    }
-    if (cfg.enable_lan_fix) echelon::net::install_network(cfg);
-    return 0;
-}
+} // namespace
+
+// Ultimate ASI Loader entry point (called when DontLoadFromDllMain=1).
+extern "C" __declspec(dllexport) void __cdecl InitializeASI() {
+    start_once();
 }
 
-extern "C" void* __cdecl GetHardwareInstance() {
-    initialize();
-    return nullptr;
-}
-
-extern "C" void* __cdecl GetScoreInstance() {
-    initialize();
-    return nullptr;
+// Called by Conviction.Sync / SCC Mod Manager after SCCOnline.ini is saved live.
+// Returns 1 to confirm live settings were reloaded.
+extern "C" __declspec(dllexport) int __cdecl ConvictionReload() {
+    if (!g_active.load()) return 1;
+    scconline::reload_live_config(g_paths, g_build);
+    const auto cfg = scconline::get_config();
+    SCC_INFO("Reloaded live settings (Hotkeys=%d Noray=%d RelayOnly=%d Nohub=%d Pool=%s)",
+             cfg.hotkeys ? 1 : 0, cfg.enable_noray ? 1 : 0, cfg.relay_only ? 1 : 0,
+             cfg.enable_nohub ? 1 : 0, cfg.nohub_game.c_str());
+    return 1;
 }
 
 BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
+        g_module = module;
         DisableThreadLibraryCalls(module);
-        HMODULE pinned;
+        HMODULE pinned = nullptr;
         if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-                                reinterpret_cast<LPCWSTR>(&worker), &pinned)) return FALSE;
-        HANDLE thread = CreateThread(nullptr, 0, worker, nullptr, 0, nullptr);
-        if (!thread) return FALSE;
-        CloseHandle(thread);
+                                reinterpret_cast<LPCWSTR>(&worker), &pinned)) {
+            return FALSE;
+        }
+        // Start from a worker thread so direct LoadLibrary() works as well as UAL's InitializeASI().
+        start_once();
     }
     return TRUE;
 }

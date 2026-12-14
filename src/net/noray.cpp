@@ -2,15 +2,16 @@
 #include "core/log.hpp"
 #include <charconv>
 
-namespace echelon::net {
+namespace scconline::net {
 namespace {
+
 bool port_number(std::string_view text, uint16_t& port) {
     const auto end = text.data() + text.size();
     auto result = std::from_chars(text.data(), end, port);
     return result.ec == std::errc{} && result.ptr == end && port;
 }
 
-}
+} // namespace
 
 bool valid_code(std::string_view text) {
     constexpr auto alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
@@ -50,10 +51,12 @@ bool NorayClient::start(const Config& cfg, SOCKET udp) {
         sockaddr_in from{};
         int length = sizeof(from);
         char reply[512];
-        if (recvfrom(udp, reply, sizeof(reply), 0, raw(from), &length) == 2 &&
-            same(from, registrar) && std::string_view(reply, 2) == "OK") return true;
+        if (raw_ws2::recvfrom(udp, reply, sizeof(reply), 0, raw(from), &length) == 2 &&
+            same(from, registrar) && std::string_view(reply, 2) == "OK") {
+            return true;
+        }
     }
-    ECHELON_ERROR("Noray UDP registration timed out on port %u", cfg.registrar_port);
+    SCC_ERROR("Noray UDP registration timed out on port %u", cfg.registrar_port);
     return false;
 }
 
@@ -71,7 +74,7 @@ bool NorayClient::receive(sockaddr_in& target, bool& relay) {
     if (!tcp.read(line, GetTickCount64() + 3000)) return false;
     relay = line.starts_with("connect-relay ");
     if (relay) {
-        uint16_t port;
+        uint16_t port = 0;
         if (!port_number(std::string_view(line).substr(14), port)) return false;
         target = registrar;
         target.sin_port = htons(port);
@@ -79,4 +82,5 @@ bool NorayClient::receive(sockaddr_in& target, bool& relay) {
     }
     return line.starts_with("connect ") && parse_endpoint(std::string_view(line).substr(8), 0, target);
 }
-}
+
+} // namespace scconline::net

@@ -1,19 +1,19 @@
-# Contributing to Echelon
+# Contributing to scc-online
 
-The most useful reports right now are [two-PC playtests](docs/development.md#remaining-game-checks). Start with the same game build and Echelon version at both ends. Back up your saves first.
+Start with the same game build and `SCCOnline` version at both ends. Back up your saves first (SCC Mod Manager backs them up automatically).
 
 ## Report a problem
 
-Include the game build, Echelon version, Windows or Proton version, other mods, connection method, steps, expected result and what happened. For co-op reports, describe both PCs and the last step each player reached. A short redacted log excerpt is usually enough.
+Include the game build, `SCCOnline` version, Windows or Proton version, other installed mods, connection method, steps, expected result, and what happened. Attach a redacted excerpt of `scripts\.log\SCCOnline.log` (or **COPY LOGS** from SCC Mod Manager).
 
-Keep invite codes, addresses, user names, full logs and save files private. Follow [the security policy](SECURITY.md) for sensitive reports.
+Keep invite codes, IP addresses, user names, full logs, and save files private. Follow [SECURITY.md](SECURITY.md) for sensitive reports.
 
 ## Submit a change
 
-1. Create a branch for one change. Explain the behavior you want to improve and any compatibility tradeoffs.
-2. Follow the existing C++20 style and keep the 32-bit game ABI intact. If a signature is missing or ambiguous, leave the original game behavior available.
-3. Add regression coverage where possible. Use synthetic data. Keep game files, personal configurations and generated binaries out of Git.
-4. Follow the [build and test instructions](docs/development.md#build-from-linux). Run the package check and the applicable integration tests. Use local services for protocol changes and failure cases.
-5. In your pull request, separate automated results from testing in the game. Mention what remains untested and update the player guide when settings or behavior change.
+1. Create a branch for one change. Explain the behavior you want to improve and any compatibility tradeoffs with other `sccmods` plugins.
+2. Keep the C++20 code compatible with both **MSVC x86 (`build.bat`)** and **MinGW-w64 x86 (`CMakeLists.txt`)**, with system-only DLL imports.
+3. Preserve SCC Mod Manager’s `;@` INI schema in `SCCOnline.ini` and translations in `SCCOnline.lang`.
+4. Run the package check (`tests/package.py`) and integration tests (`tests/integration.py` / `tests/run.bat`).
+5. Separate automated test results from in-game playtesting in your PR and update [docs/guide.md](docs/guide.md) when settings change.
 
 Contributions must be yours to share under the [MIT license](LICENSE). Keep upstream notices with any third-party code.

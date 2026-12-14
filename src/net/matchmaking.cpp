@@ -1,14 +1,13 @@
 #include "net/matchmaking.hpp"
 #include "net/socket.hpp"
-#include "core/imports.hpp"
 #include "core/log.hpp"
+#include <cstring>
 #include <mutex>
 #include <string>
 
-namespace echelon::net {
+namespace scconline::net {
 namespace {
-// GameConnect's LAN menu expects a service directory, even for local games.
-// Only the discovery request is answered. No accounts or login traffic.
+
 std::string response() {
     std::string xml = "<RESPONSE xmlns=\"\">";
     auto field = [&](std::string key, std::string value) {
@@ -32,77 +31,75 @@ std::string response() {
 }
 
 sockaddr_in listener = address(INADDR_LOOPBACK, 0);
+
 DWORD WINAPI serve(void* param) {
     Socket server;
     server.value = reinterpret_cast<SOCKET>(param);
     const auto message = response();
     for (;;) {
         Socket client;
-        client.value = accept(server, nullptr, nullptr);
+        client.value = ::accept(server, nullptr, nullptr);
         if (client == INVALID_SOCKET) return 0;
         const DWORD timeout = 2000;
-        for (auto option : {SO_RCVTIMEO, SO_SNDTIMEO})
-            setsockopt(client, SOL_SOCKET, option, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+        for (auto option : {SO_RCVTIMEO, SO_SNDTIMEO}) {
+            raw_ws2::setsockopt(client, SOL_SOCKET, option, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+        }
         char data[1024];
         std::string request;
         while (request.size() < 8192 && request.find("\r\n\r\n") == std::string::npos) {
-            int bytes = recv(client, data, sizeof(data), 0);
+            int bytes = ::recv(client, data, sizeof(data), 0);
             if (bytes <= 0) break;
             request.append(data, bytes);
         }
-        if (request.starts_with("GET ") && request.find("MatchMakingConfig.aspx") != std::string::npos)
+        if (request.starts_with("GET ") && request.find("MatchMakingConfig.aspx") != std::string::npos) {
             send_all(client, message);
-        else
+        } else {
             send_all(client, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
-        shutdown(client, SD_SEND);
+        }
+        ::shutdown(client, SD_SEND);
     }
 }
 
 bool start_server() {
     static std::mutex lock;
-    std::lock_guard guard(lock);
+    std::lock_guard<std::mutex> guard(lock);
     if (listener.sin_port) return true;
     Socket server;
-    server.value = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    server.value = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     auto local = listener;
     int size = sizeof(local);
-    if (server == INVALID_SOCKET || bind(server, raw(local), size) ||
-        listen(server, 4) || getsockname(server, raw(local), &size)) return false;
+    if (server == INVALID_SOCKET || raw_ws2::bind(server, raw(local), size) ||
+        ::listen(server, 4) || raw_ws2::getsockname(server, raw(local), &size)) {
+        return false;
+    }
     HANDLE worker = CreateThread(nullptr, 0, serve, reinterpret_cast<void*>(server.value), 0, nullptr);
     if (!worker) return false;
     CloseHandle(worker);
     server.value = INVALID_SOCKET;
     listener = local;
-    ECHELON_INFO("LAN configuration server listening on loopback port %u", ntohs(local.sin_port));
+    SCC_INFO("LAN configuration server listening on loopback port %u", ntohs(local.sin_port));
     return true;
 }
 
-const char* resolve(const char* host) {
-    return host && !_stricmp(host, "gconnect.ubi.com") ? "127.0.0.1" : host;
-}
-hostent* WSAAPI lookup(const char* host) { return gethostbyname(resolve(host)); }
-int WSAAPI lookup_info(const char* host, const char* port, const addrinfo* hints, addrinfo** result) {
-    return getaddrinfo(resolve(host), port, hints, result);
-}
+} // namespace
 
+const char* resolve_matchmaking_host(const char* host) {
+    return host && _stricmp(host, "gconnect.ubi.com") == 0 ? "127.0.0.1" : host;
 }
 
 int connect_matchmaking(SOCKET s, const sockaddr* dest, int length) {
-    if (dest && length >= int(sizeof(sockaddr_in)) && dest->sa_family == AF_INET) {
-        auto& target = *reinterpret_cast<const sockaddr_in*>(dest);
-        int type, size = sizeof(type);
-        if (target.sin_port == htons(3074) && target.sin_addr.s_addr == htonl(INADDR_LOOPBACK)
-            && !getsockopt(s, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&type), &size) && type == SOCK_STREAM) {
-            if (start_server()) return connect(s, raw(listener), sizeof(listener));
-            ECHELON_ERROR("Could not start the LAN configuration server");
+    if (dest && length >= static_cast<int>(sizeof(sockaddr_in)) && dest->sa_family == AF_INET) {
+        const auto& target = *reinterpret_cast<const sockaddr_in*>(dest);
+        int type = 0, size = sizeof(type);
+        if (target.sin_port == htons(3074) && target.sin_addr.s_addr == htonl(INADDR_LOOPBACK) &&
+            !::getsockopt(s, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&type), &size) && type == SOCK_STREAM) {
+            if (start_server()) return raw_ws2::connect(s, raw(listener), sizeof(listener));
+            SCC_ERROR("Could not start the LAN configuration server");
             WSASetLastError(WSAECONNREFUSED);
             return SOCKET_ERROR;
         }
     }
-    return connect(s, dest, length);
+    return raw_ws2::connect(s, dest, length);
 }
-void install_matchmaking() {
-    hook("WS2_32.dll", "gethostbyname", lookup);
-    hook("WS2_32.dll", "getaddrinfo", lookup_info);
-}
-}
+
+} // namespace scconline::net

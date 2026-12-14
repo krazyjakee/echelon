@@ -1,10 +1,12 @@
-"""Check the release ZIP against the source tree and the game's DLL contract."""
+"""Package and verify SCCOnline.asi, SCCOnline.zip, and mods.json against SCC Mod Manager rules."""
 import argparse
-import hashlib
+import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import sys
 import zipfile
 
 
@@ -13,47 +15,65 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def check_package(build):
+def check_package(build, repo):
     root = Path(__file__).resolve().parents[1]
-    archive = build / "Echelon-win32.zip"
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    checksum = archive.with_suffix(".zip.sha256").read_text().split()
-    require(checksum == [digest, archive.name], "Missing or incorrect ZIP checksum")
+    asi = build / "SCCOnline.asi"
+    require(asi.is_file(), f"Missing {asi}")
 
-    dll = build / "systemdetection.dll"
-    files = {name: root / name for name in (
-        "LICENSE", "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md",
-        "docs/guide.md", "docs/development.md",
-    )}
-    files.update({
-        "licenses/MinHook.txt": root / "third_party/minhook/LICENSE.txt",
-        "src/system/systemdetection.dll": dll,
-        "src/system/echelon.ini": root / "dist/echelon.ini",
-        "src/system/dxvk.conf": root / "dist/dxvk.conf",
-    })
-    with zipfile.ZipFile(archive) as package:
-        names = [item.filename for item in package.infolist() if not item.is_dir()]
-        require(len(names) == len(set(names)), "Duplicate archive entry")
-        require(set(names) == set(files), f"Unexpected or missing files: {set(names) ^ set(files)}")
-        for name, source in files.items():
-            require(package.read(name) == source.read_bytes(), f"Stale or modified file: {name}")
+    stage = build / "stage"
+    release = build / "release"
+    if stage.exists():
+        shutil.rmtree(stage)
+    if release.exists():
+        shutil.rmtree(release)
+    stage.mkdir(parents=True)
+    release.mkdir(parents=True)
 
-    info = subprocess.check_output(["i686-w64-mingw32-objdump", "-p", dll],
+    shutil.copy2(asi, stage / "SCCOnline.asi")
+    shutil.copy2(root / "SCCOnline.ini", stage / "SCCOnline.ini")
+    shutil.copy2(root / "SCCOnline.lang", stage / "SCCOnline.lang")
+
+    archive = release / "SCCOnline.zip"
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for name in ("SCCOnline.asi", "SCCOnline.ini", "SCCOnline.lang"):
+            zf.write(stage / name, arcname=name)
+
+    manifest = release / "mods.json"
+    subprocess.run([sys.executable, "-I", str(root / "tools" / "manifest.py"),
+                    str(stage), str(manifest), repo], check=True)
+
+    # Verify mods.json schema
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    require(isinstance(data, list) and len(data) == 1, f"Unexpected mods.json: {data}")
+    entry = data[0]
+    require(entry["stem"] == "SCCOnline", f"Unexpected stem: {entry}")
+    require(entry["title"] == "ONLINE CO-OP", f"Unexpected title: {entry}")
+    require(entry["server"] is False, f"Expected local (server=false) mod: {entry}")
+    require(entry["experimental"] is True, f"Expected experimental=true: {entry}")
+    require(entry["repo"] == repo, f"Unexpected repo: {entry}")
+    require("tr" in entry and len(entry["tr"]) == 11, f"Expected 11 translations, got {len(entry.get('tr', {}))}")
+
+    # Verify ZIP contents at root
+    with zipfile.ZipFile(archive) as zf:
+        names = [item.filename for item in zf.infolist() if not item.is_dir()]
+        require(set(names) == {"SCCOnline.asi", "SCCOnline.ini", "SCCOnline.lang"},
+                f"Unexpected zip entries: {names}")
+
+    # Verify PE32 x86 DLL, exports, and system-only imports
+    info = subprocess.check_output(["i686-w64-mingw32-objdump", "-p", asi],
                                    env=dict(os.environ, LC_ALL="C"), text=True)
     require("file format pei-i386" in info and re.search(r"(?m)^\s*DLL$", info), "Expected an x86 DLL")
-    require(re.search(r"Export Address Table\s+00000002\b", info), "Expected exactly two exports")
-    require("Export Address Table -- Ordinal Base 1" in info, "Incorrect export ordinal base")
-    exports = re.findall(r"(?m)^\s*\[\s*(\d+)\]\s+(\w+)$", info)
-    require(exports == [("0", "GetHardwareInstance"), ("1", "GetScoreInstance")],
-            f"Unexpected exports: {exports}")
+    exports = set(re.findall(r"(?m)^\s*\[\s*\d+\]\s+(\w+)$", info))
+    require({"InitializeASI", "ConvictionReload"} <= exports, f"Missing required exports: {exports}")
     imports = set(re.findall(r"dll name: (\S+)", info.lower()))
-    allowed = {"advapi32.dll", "bcrypt.dll", "d3d9.dll", "dxgi.dll", "kernel32.dll",
-               "msvcrt.dll", "shell32.dll", "user32.dll", "ws2_32.dll"}
+    allowed = {"bcrypt.dll", "kernel32.dll", "msvcrt.dll", "user32.dll", "ws2_32.dll"}
     require(imports and imports <= allowed, f"Unexpected DLL dependencies: {imports - allowed}")
-    print("PASS release checksum, contents, x86 DLL, exports and system imports")
+    print("PASS SCCOnline.asi PE32 exports/imports, SCCOnline.zip, and mods.json")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path)
-    check_package(parser.parse_args().build)
+    parser.add_argument("--repo", default="krazyjakee/scc-online")
+    args = parser.parse_args()
+    check_package(args.build, args.repo)
