@@ -73,6 +73,7 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake -DSCCONLINE_TESTS=ON
           cmake --build build
           python tests/package.py build --repo "${{ github.repository }}"
+          python tests/playtest.py
 
       - name: Run Wine integration suite
         env:

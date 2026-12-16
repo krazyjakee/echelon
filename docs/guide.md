@@ -38,6 +38,7 @@ When **SPLIT SCREEN** (`ConvictionSplitscreen.asi`) is installed, **Split Screen
 ## Troubleshooting
 
 - **Logs:** Check `src\system\scripts\.log\SCCOnline.log` (or press **COPY LOGS** in SCC Mod Manager).
+- For [paired playtests](playtest.md), set the hidden `[Online] Diagnostics=1` in the INI before launch. With logging enabled this adds cumulative tunnel counts once a second. It defaults to off.
 - **Invite fails to connect:** Copy a fresh code, confirm both players use the same `[Noray]` server/ports, and switch the guest to the **RELAY ONLY** preset.
 - **`Conviction.Sync` reports no sync reply:** Confirm both players run the same version of **ONLINE CO-OP** and leave `[Online] SyncPort=0` (`AUTO`) so it matches `Conviction.Sync.ini`.
 - **Missing custom menu items:** Check `SCCOnline.log` for `Native Multiplayer menu hook installed`. If your build uses different menu signatures, use `F7`–`F10` or `[Noray]` / `[Direct]` auto-connect and join through the stock LAN menu after `Peer connected` appears.

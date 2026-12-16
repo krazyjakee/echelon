@@ -187,6 +187,23 @@ class Session {
     bool relay = false, connected = false, awaiting_relay = false;
     ULONGLONG started = 0, last_heard = 0, next_probe = 0, refresh = 0;
     std::array<char, 65536> packet{};
+    // Session thread only. Count successful sends to the peer and to the local game.
+    struct Counts { unsigned tx = 0, rx = 0; };
+    Counts discovery, gameplay, sync;
+    unsigned failed = 0;
+    ULONGLONG next_sample = 0, last_game = 0;
+
+    Counts& counts(const Channel& channel) {
+        if (&channel == &bridge.discovery) return discovery;
+        return &channel == &bridge.sync ? sync : gameplay;
+    }
+
+    void sample(ULONGLONG now) {
+        SCC_INFO("Tunnel totals tx/rx D=%u/%u G=%u/%u S=%u/%u failed=%u game_idle_ms=%lld",
+                 discovery.tx, discovery.rx, gameplay.tx, gameplay.rx, sync.tx, sync.rx,
+                 failed, last_game ? static_cast<long long>(now - last_game) : -1LL);
+        next_sample = now + 1000;
+    }
 
     bool orchestrated() const {
         return action.mode == Mode::advertise || action.mode == Mode::publish || action.mode == Mode::join;
@@ -199,13 +216,16 @@ class Session {
         return nullptr;
     }
 
-    void emit(char type, uint64_t token, int size = 0) {
+    bool emit(char type, uint64_t token, int size = 0) {
         std::memcpy(packet.data(), magic.data(), magic.size());
         packet[4] = type;
         std::memcpy(packet.data() + 5, &token, 8);
         if (!send_udp(udp, peer, {packet.data(), static_cast<size_t>(header + size)})) {
             SCC_WARN("UDP transport send failed (%d)", WSAGetLastError());
+            ++failed;
+            return false;
         }
+        return true;
     }
 
     void receive_peer(ULONGLONG now) {
@@ -264,7 +284,12 @@ class Session {
         } else {
             return;
         }
-        send_udp(channel->socket, game, {packet.data() + header, static_cast<size_t>(n - header)});
+        if (!send_udp(channel->socket, game, {packet.data() + header, static_cast<size_t>(n - header)})) {
+            ++failed;
+        } else if (cfg.diagnostics) {
+            ++counts(*channel).rx;
+            if (channel == &bridge.gameplay) last_game = now;
+        }
     }
 
     void receive_game(Channel& c) {
@@ -283,7 +308,7 @@ class Session {
         } else {
             return;
         }
-        emit(c.tag, remote_token, n);
+        if (emit(c.tag, remote_token, n) && cfg.diagnostics) ++counts(c).tx;
     }
 
     bool control(ULONGLONG now) {
@@ -308,6 +333,7 @@ public:
     Session(Config config, Bridge& sockets, const Action& request)
         : cfg(std::move(config)), bridge(sockets), action(request) {}
     ~Session() {
+        if (connected && cfg.diagnostics) sample(GetTickCount64());
         std::lock_guard<std::mutex> guard(command_lock);
         partner.role = Role::none;
         bridge.requested = false;
@@ -397,6 +423,7 @@ public:
             if (FD_ISSET(c->socket.value, &read)) receive_game(*c);
         }
 
+        if (connected && cfg.diagnostics && now >= next_sample) sample(now);
         if (connected && now - last_heard > 20000) {
             SCC_WARN("Peer timed out");
             return false;
